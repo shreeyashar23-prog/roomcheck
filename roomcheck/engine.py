@@ -12,8 +12,9 @@ highest value in every month.
 """
 from __future__ import annotations
 
+import copy
 from dataclasses import dataclass, field
-from datetime import date
+from datetime import date, timedelta
 
 from . import limits
 
@@ -216,11 +217,11 @@ def track(account: str, profile: Profile, events: list[Event], as_of: date) -> d
                 )
     mine = [e for e in mine if first <= e.date.year and e.date <= as_of]
 
-    years, snaps = [], []  # snaps: (date, excess after the change)
+    years, snaps = [], []  # snaps: (date, excess, room) after each change
     i = 0
     for y in range(first, as_of.year + 1):
         new = st.start_year(y)
-        snaps.append((date(y, 1, 1), st.excess))
+        snaps.append((date(y, 1, 1), st.excess, st.avail))
         row = {"year": y, "new_room": new, "room_jan1": st.avail, "excess_jan1": st.excess,
                "contributions": 0, "withdrawals": 0}
         while i < len(mine) and mine[i].date.year == y:
@@ -231,30 +232,35 @@ def track(account: str, profile: Profile, events: list[Event], as_of: date) -> d
             else:
                 st.withdraw(e.amount)
                 row["withdrawals"] += e.amount
-            snaps.append((e.date, st.excess))
+            snaps.append((e.date, st.excess, st.avail))
             i += 1
         row["room_end"] = st.avail
         row["excess_end"] = st.excess
         years.append(row)
 
-    # Highest excess in each calendar month.
-    months, j, current = [], 0, 0
+    # Highest excess in each calendar month, and where things stood at month end.
+    months, timeline, j, current, room = [], [], 0, 0, 0
     y, m = first, 1
     while (y, m) <= (as_of.year, as_of.month):
         if j < len(snaps) and snaps[j][0] == date(y, m, 1) and m == 1:
             # The 1 January top-up happens at the very start of the month,
             # so December's excess never carries into January.
-            current = snaps[j][1]
+            current, room = snaps[j][1], snaps[j][2]
             j += 1
         highest = current
         while j < len(snaps) and (snaps[j][0].year, snaps[j][0].month) == (y, m):
-            current = snaps[j][1]
+            current, room = snaps[j][1], snaps[j][2]
             highest = max(highest, current)
             j += 1
+        timeline.append({"month": f"{y:04d}-{m:02d}", "room": room, "excess": current, "highest": highest})
         taxable = max(highest - st.buffer, 0)
         if taxable > 0:
             months.append({"month": f"{y:04d}-{m:02d}", "excess": highest, "penalty": penalty(taxable)})
         y, m = (y + 1, 1) if m == 12 else (y, m + 1)
+
+    # What 1 January next year looks like if nothing else happens.
+    nxt = copy.copy(st)
+    nxt.start_year(as_of.year + 1)
 
     return {
         "account": account,
@@ -266,6 +272,9 @@ def track(account: str, profile: Profile, events: list[Event], as_of: date) -> d
         "penalty_months": months,
         "total_penalty": sum(r["penalty"] for r in months),
         "warnings": warnings,
+        "timeline": timeline,
+        "pending_addback": getattr(st, "addback", 0),
+        "next_year": {"year": as_of.year + 1, "room": nxt.avail, "excess": nxt.excess},
     }
 
 
@@ -276,3 +285,31 @@ def track_all(profile: Profile, events: list[Event], as_of: date) -> dict:
         if r is not None:
             out[a] = r
     return out
+
+
+def what_if(account: str, profile: Profile, events: list[Event], plan: list[Event], as_of: date) -> dict | None:
+    """Try out future contributions and withdrawals before making them.
+
+    Returns the account tracked to six months after the last planned step, plus a
+    verdict for each planned transaction: where you'd stand right after it."""
+    past = [e for e in events if e.date <= as_of]
+    mine = sorted((e for e in plan if e.account == account and e.date > as_of), key=lambda e: e.date)
+    # Play the plan forward six months past its last step, so you can see
+    # what the next 1 January does to it.
+    last = max([as_of] + [e.date for e in mine])
+    y, m = divmod(last.year * 12 + last.month - 1 + 7, 12)
+    end = date(y, m + 1, 1) - timedelta(days=1)
+    result = track(account, profile, past + mine, end)
+    if result is None:
+        return None
+    steps = []
+    for i, e in enumerate(mine):
+        before = track(account, profile, past + mine[:i], e.date)
+        r = track(account, profile, past + mine[: i + 1], e.date)
+        taxable = max(r["excess"] - r["buffer"], 0)
+        steps.append({
+            "date": e.date.isoformat(), "kind": e.kind, "amount": e.amount,
+            "room_before": before["room"], "room_after": r["room"], "excess_after": r["excess"],
+            "ok": taxable == 0, "monthly_penalty": penalty(taxable),
+        })
+    return {"result": result, "steps": steps}

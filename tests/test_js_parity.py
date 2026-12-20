@@ -12,7 +12,7 @@ from pathlib import Path
 import pytest
 
 from roomcheck import limits
-from roomcheck.engine import ACCOUNTS, Event, Profile, track_all
+from roomcheck.engine import ACCOUNTS, Event, Profile, track_all, what_if
 from roomcheck.io import to_cents
 
 NODE = shutil.which("node")
@@ -38,14 +38,22 @@ def random_case(rng: random.Random):
         events.append(Event(d, rng.choice(ACCOUNTS), rng.choice(["contribution", "contribution", "withdrawal"]),
                             rng.randint(1, 2_500_000)))
     as_of = date(2015, 1, 1) + timedelta(days=rng.randint(0, 13 * 365))
-    return p, events, as_of
+    plan = [Event(as_of + timedelta(days=rng.randint(1, 500)), rng.choice(ACCOUNTS),
+                  rng.choice(["contribution", "contribution", "withdrawal"]), rng.randint(1, 1_500_000))
+            for _ in range(rng.randint(0, 5))]
+    return p, events, as_of, plan
 
 
-def to_js(p, events, as_of):
+def ev_js(events):
+    return [{"date": e.date.isoformat(), "account": e.account, "kind": e.kind, "amount": e.amount} for e in events]
+
+
+def to_js(p, events, as_of, plan):
     d = asdict(p)
     return {
         "profile": d,
-        "events": [{"date": e.date.isoformat(), "account": e.account, "kind": e.kind, "amount": e.amount} for e in events],
+        "events": ev_js(events),
+        "plan": ev_js(plan),
         "as_of": as_of.isoformat(),
     }
 
@@ -63,6 +71,8 @@ def test_js_matches_python():
     assert {int(k): v for k, v in js["limits"]["tfsa"].items()} == limits.TFSA_LIMITS
     assert {int(k): v for k, v in js["limits"]["rrsp"].items()} == limits.RRSP_LIMITS
 
-    for (p, events, as_of), got in zip(cases, js["results"]):
+    for (p, events, as_of, plan), got, got_wi in zip(cases, js["results"], js["whatifs"]):
         want = json.loads(json.dumps(track_all(p, events, as_of)))
         assert got == want, (p, as_of)
+        want_wi = json.loads(json.dumps([what_if(a, p, events, plan, as_of) for a in ACCOUNTS]))
+        assert got_wi == want_wi, (p, as_of, plan)

@@ -28,6 +28,10 @@
       "2026-02-14,fhsa,contribution,10000",
       "2026-11-30,rrsp,contribution,6500",
     ].join("\n"),
+    plan: [
+      { date: "2026-12-28", account: "tfsa", kind: "contribution", amount: 1000000 },
+      { date: "2026-12-30", account: "tfsa", kind: "contribution", amount: 500000 },
+    ],
   };
 
   function money(c) {
@@ -85,12 +89,156 @@
     return ["ok", `${name}: you can put in ${money(r.room)} today.`];
   }
 
-  function renderAccount(r) {
+  // Plain next steps. Mirrors advice() in roomcheck/cli.py.
+  function advice(r) {
+    const tips = [];
+    const nxt = r.next_year;
+    const taxable = Math.max(r.excess - r.buffer, 0);
+    if (taxable) {
+      const monthly = Math.floor((taxable + 50) / 100);
+      let tip = `To stop the penalty, withdraw ${money(taxable)} now.`;
+      if (nxt.excess <= r.buffer) {
+        const left = 12 - Number(r.as_of.slice(5, 7));
+        if (left) tip += ` If you wait for 1 January's new room instead, that's ${left} more month(s), about ${money(monthly * left)}.`;
+      } else {
+        tip += ` New room on 1 January won't cover it, so it keeps costing ${money(monthly)} a month.`;
+      }
+      tips.push(tip);
+    }
+    if (r.pending_addback) tips.push(`The ${money(r.pending_addback)} you took out this year comes back as room on 1 January ${nxt.year}, not before.`);
+    if (!r.excess || nxt.excess < r.excess) {
+      tips.push(`On 1 January ${nxt.year} you'll have ${money(nxt.room)} of room${nxt.excess ? ` (still ${money(nxt.excess)} over).` : "."}`);
+    }
+    return tips;
+  }
+
+  const SVG = "http://www.w3.org/2000/svg";
+  function svg(tag, attrs, text) {
+    const e = document.createElementNS(SVG, tag);
+    for (const [k, v] of Object.entries(attrs || {})) e.setAttribute(k, v);
+    if (text != null) e.textContent = text;
+    return e;
+  }
+  const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+  const monthLabel = (k) => `${MONTHS[Number(k.slice(5, 7)) - 1]} ${k.slice(0, 4)}`;
+  const shortMoney = (c) => {
+    const d = c / 100, a = Math.abs(d);
+    const t = a >= 1000 ? `${(a / 1000).toFixed(a >= 10000 ? 0 : 1)}k` : `${Math.round(a)}`;
+    return `${d < 0 ? "-" : ""}$${t}`;
+  };
+
+  // Room left minus excess, month by month: above zero is room, below zero is
+  // over the limit. Actual months are solid, planned months dashed.
+  function renderChart(r, planned) {
+    const asOfKey = r.as_of.slice(0, 7);
+    const pt = (t, planned) => ({ month: t.month, net: t.room - t.highest, room: t.room, excess: t.highest, planned });
+    let pts = r.timeline.filter((t) => !planned || t.month < asOfKey).map((t) => pt(t, false));
+    if (planned) for (const t of planned.timeline) if (t.month >= asOfKey) pts.push(pt(t, true));
+    // Last five years is enough context.
+    const startKey = `${Number(asOfKey.slice(0, 4)) - 5}${asOfKey.slice(4)}`;
+    pts = pts.filter((p) => p.month > startKey);
+    if (pts.length < 2) return null;
+
+    const W = 820, H = 220, L = 56, R = 16, T = 16, B = 28;
+    const ys = pts.map((p) => p.net).concat([0]);
+    if (r.buffer) ys.push(-r.buffer);
+    let lo = Math.min(...ys), hi = Math.max(...ys);
+    const pad = (hi - lo || 100000) * 0.08;
+    lo -= lo < 0 ? pad : 0; hi += pad;
+    const x = (i) => L + (i * (W - L - R)) / (pts.length - 1);
+    const y = (v) => T + ((hi - v) * (H - T - B)) / (hi - lo);
+
+    const wrap = el("div", "chart");
+    const s = svg("svg", { viewBox: `0 0 ${W} ${H}`, role: "img",
+      "aria-label": `${NAMES[r.account]} room by month. Above zero is room you can still use; below zero is over the limit.` });
+    // grid + y labels
+    const step = niceStep((hi - lo) / 4);
+    for (let v = Math.ceil(lo / step) * step; v <= hi; v += step) {
+      s.appendChild(svg("line", { x1: L, x2: W - R, y1: y(v), y2: y(v), class: v === 0 ? "zero" : "grid" }));
+      s.appendChild(svg("text", { x: L - 8, y: y(v) + 4, "text-anchor": "end", class: "axis" }, shortMoney(v)));
+    }
+    if (lo < 0 || hi < 0) s.appendChild(svg("line", { x1: L, x2: W - R, y1: y(0), y2: y(0), class: "zero" }));
+    // x labels: each January
+    pts.forEach((p, i) => {
+      if (p.month.endsWith("-01")) s.appendChild(svg("text", { x: x(i), y: H - 8, "text-anchor": "middle", class: "axis" }, p.month.slice(0, 4)));
+    });
+    // over-the-limit fill (below zero)
+    let d = "";
+    pts.forEach((p, i) => { d += `${i ? "L" : "M"}${x(i).toFixed(1)},${y(Math.min(p.net, 0)).toFixed(1)}`; });
+    d += `L${x(pts.length - 1).toFixed(1)},${y(0).toFixed(1)}L${x(0).toFixed(1)},${y(0).toFixed(1)}Z`;
+    if (pts.some((p) => p.net < 0)) s.appendChild(svg("path", { d, class: "overfill" }));
+    if (r.buffer && lo < -r.buffer * 0.5) {
+      s.appendChild(svg("line", { x1: L, x2: W - R, y1: y(-r.buffer), y2: y(-r.buffer), class: "buffer" }));
+      s.appendChild(svg("text", { x: W - R, y: y(-r.buffer) - 4, "text-anchor": "end", class: "lbl" }, "$2,000 buffer: penalty below this line"));
+    }
+    // line, split actual / planned
+    const path = (from, to, cls) => {
+      let dd = "";
+      for (let i = from; i <= to; i++) dd += `${i === from ? "M" : "L"}${x(i).toFixed(1)},${y(pts[i].net).toFixed(1)}`;
+      s.appendChild(svg("path", { d: dd, class: cls }));
+    };
+    const firstPlanned = pts.findIndex((p) => p.planned);
+    if (firstPlanned === -1) path(0, pts.length - 1, "net");
+    else { path(0, firstPlanned - 1, "net"); path(firstPlanned - 1, pts.length - 1, "net planned"); }
+    // direct labels
+    const lowest = pts.reduce((m, p, i) => (p.net < pts[m].net ? i : m), 0);
+    if (pts[lowest].net < 0) {
+      s.appendChild(svg("text", { x: x(lowest), y: Math.min(y(pts[lowest].net) + 16, H - B - 2), "text-anchor": "middle", class: "lbl over" },
+        `⚠ over by ${shortMoney(-pts[lowest].net)}`));
+    }
+    if (firstPlanned > 0) {
+      const px = x(firstPlanned - 1), right = px > W - 120;
+      s.appendChild(svg("text", { x: right ? px - 4 : px + 4, y: T + 2, "text-anchor": right ? "end" : "start", class: "lbl" }, right ? "your plan ↘" : "your plan →"));
+    }
+    // hover layer
+    const cross = svg("line", { y1: T, y2: H - B, class: "cross", visibility: "hidden" });
+    const dot = svg("circle", { r: 4, class: "dot", visibility: "hidden" });
+    s.appendChild(cross); s.appendChild(dot);
+    const hit = svg("rect", { x: L, y: T, width: W - L - R, height: H - T - B, fill: "transparent" });
+    s.appendChild(hit);
+    const tip = el("div", "tip"); tip.hidden = true;
+    const move = (ev) => {
+      const box = s.getBoundingClientRect();
+      const vx = ((ev.clientX - box.left) / box.width) * W;
+      const i = Math.max(0, Math.min(pts.length - 1, Math.round(((vx - L) / (W - L - R)) * (pts.length - 1))));
+      const p = pts[i];
+      cross.setAttribute("x1", x(i)); cross.setAttribute("x2", x(i)); cross.setAttribute("visibility", "visible");
+      dot.setAttribute("cx", x(i)); dot.setAttribute("cy", y(p.net)); dot.setAttribute("visibility", "visible");
+      tip.textContent = `${monthLabel(p.month)}${p.planned ? " (plan)" : ""}: ` +
+        (p.excess > 0 ? `over by ${money(p.excess)}` : `${money(p.room)} room`);
+      tip.style.left = `${(x(i) / W) * box.width}px`;
+      tip.style.top = `${(y(p.net) / H) * box.height}px`;
+      tip.hidden = false;
+    };
+    hit.addEventListener("mousemove", move);
+    hit.addEventListener("mouseleave", () => { tip.hidden = true; cross.setAttribute("visibility", "hidden"); dot.setAttribute("visibility", "hidden"); });
+    wrap.appendChild(s);
+    wrap.appendChild(tip);
+    return wrap;
+  }
+  function niceStep(raw) {
+    const p = Math.pow(10, Math.floor(Math.log10(Math.max(raw, 1))));
+    for (const m of [1, 2, 2.5, 5, 10]) if (m * p >= raw) return m * p;
+    return 10 * p;
+  }
+
+  function renderAccount(r, planned) {
     const card = el("div", "card");
     const [cls, text] = headline(r);
     card.appendChild(el("p", `headline ${cls}`, text));
     if (r.total_penalty) {
       card.appendChild(el("p", null, `Penalties you may owe so far: ${money(r.total_penalty)} over ${r.penalty_months.length} month(s). The CRA asks for these on form ${FORMS[r.account]}.`));
+    }
+    const tips = advice(r);
+    if (tips.length) {
+      const ul = el("ul", "tips");
+      for (const t of tips) ul.appendChild(el("li", null, t));
+      card.appendChild(ul);
+    }
+    const chart = renderChart(r, planned);
+    if (chart) {
+      card.appendChild(chart);
+      card.appendChild(el("p", "hint", "Room left by month. Below zero means over the limit." + (planned ? " Dashed = your plan." : "")));
     }
     for (const w of r.warnings) card.appendChild(el("p", "hint", w));
 
@@ -129,6 +277,38 @@
   }
 
   let last = null;
+  let plan = [];
+
+  function render() {
+    const { profile, events, asOf, results } = last;
+    const out = $("results");
+    out.replaceChildren();
+    const steps = $("plan-steps");
+    steps.replaceChildren();
+    const all = [];
+    for (const [a, r] of Object.entries(results)) {
+      const wi = plan.some((e) => e.account === a) ? RC.whatIf(a, profile, events, plan, asOf) : null;
+      out.appendChild(renderAccount(r, wi && wi.result));
+      if (wi) for (const st of wi.steps) all.push([a, st]);
+    }
+    all.sort((x, y) => (x[1].date < y[1].date ? -1 : x[1].date > y[1].date ? 1 : 0));
+    for (const [a, st] of all) steps.appendChild(renderStep(a, st));
+    if (!Object.keys(results).length) out.appendChild(el("p", "card", "Add your RRSP or FHSA details above to see those accounts."));
+  }
+
+  function renderStep(account, st) {
+    const li = el("li");
+    const verb = st.kind === "contribution" ? "Put" : "Take out";
+    li.appendChild(el("span", null, `${st.date}: ${verb} ${money(st.amount)} ${st.kind === "contribution" ? "in" : "of"} your ${NAMES[account]}. `));
+    if (st.ok) {
+      li.appendChild(el("span", "good", "✓ Fine. "));
+      li.appendChild(el("span", null, st.excess_after ? `${money(st.excess_after)} over, but inside the $2,000 buffer.` : `${money(st.room_after)} of room left after.`));
+    } else {
+      li.appendChild(el("span", "bad", `✗ Over by ${money(st.excess_after)}: ${money(st.monthly_penalty)} a month. `));
+      li.appendChild(el("span", null, `Only ${money(st.room_before)} fits that day.`));
+    }
+    return li;
+  }
 
   function run() {
     const err = $("error");
@@ -139,46 +319,41 @@
       const events = RC.parseCsv($("csv").value);
       const results = RC.trackAll(profile, events, asOf);
       last = { profile, events, asOf, results };
-      const out = $("results");
-      out.replaceChildren();
-      for (const r of Object.values(results)) out.appendChild(renderAccount(r));
-      const sel = $("chk-account");
+      const sel = $("plan-account");
+      const keep = sel.value;
       sel.replaceChildren();
       for (const a of Object.keys(results)) {
         const o = el("option", null, NAMES[a]);
         o.value = a;
         sel.appendChild(o);
       }
-      $("checker").hidden = Object.keys(results).length === 0;
-      $("chk-out").textContent = "";
-      if (!Object.keys(results).length) out.appendChild(el("p", "card", "Add your RRSP or FHSA details above to see those accounts."));
+      if (keep && results[keep]) sel.value = keep;
+      $("planner").hidden = Object.keys(results).length === 0;
+      if (!$("plan-date").value) $("plan-date").value = asOf;
+      render();
     } catch (e) {
       err.textContent = e.message;
       err.hidden = false;
     }
   }
 
-  function check() {
+  function addPlan() {
     if (!last) return;
-    const out = $("chk-out");
     try {
-      const account = $("chk-account").value;
-      const amount = RC.toCents($("chk-amount").value);
+      const date = $("plan-date").value;
+      const amount = RC.toCents($("plan-amount").value);
+      if (!date) throw new Error("Pick a date.");
+      if (date <= last.asOf) throw new Error("Plans are for after today. Add past transactions to your history above.");
       if (amount <= 0) throw new Error("Enter an amount above zero.");
-      const before = last.results[account];
-      const trial = last.events.concat([{ date: last.asOf, account, kind: "contribution", amount }]);
-      const after = RC.track(account, last.profile, trial, last.asOf);
-      if (after.excess === 0) {
-        out.textContent = `Yes. ${money(amount)} fits, and you'll have ${money(after.room)} of ${NAMES[account]} room left.`;
-      } else {
-        const taxable = Math.max(after.excess - after.buffer, 0);
-        const most = before.room + Math.max(before.buffer - before.excess, 0);
-        out.textContent = taxable
-          ? `Careful: that puts you ${money(after.excess)} over. The CRA would charge ${money(Math.floor((taxable + 50) / 100))} a month. The most you can add without a penalty is ${money(most)}.`
-          : `That puts you ${money(after.excess)} over, inside the $2,000 RRSP buffer. No penalty, but you can't deduct that part yet.`;
-      }
+      plan.push({ date, account: $("plan-account").value, kind: $("plan-type").value, amount });
+      $("plan-amount").value = "";
+      $("error").hidden = true;
+      save();
+      render();
     } catch (e) {
-      out.textContent = e.message;
+      $("error").textContent = e.message;
+      $("error").hidden = false;
+      $("planner").scrollIntoView({ block: "nearest" });
     }
   }
 
@@ -195,17 +370,19 @@
 
   function save() {
     try {
-      localStorage.setItem(STORE, JSON.stringify({ fields: Object.fromEntries(new FormData(form).entries()), csv: $("csv").value }));
+      localStorage.setItem(STORE, JSON.stringify({ fields: Object.fromEntries(new FormData(form).entries()), csv: $("csv").value, plan }));
     } catch (_) { /* private mode */ }
   }
 
   function fill(state) {
     for (const [k, v] of Object.entries(state.fields || {})) if (form.elements[k]) form.elements[k].value = v;
     $("csv").value = state.csv || "date,account,type,amount\n";
+    plan = Array.isArray(state.plan) ? state.plan.slice() : [];
   }
 
   $("run").addEventListener("click", run);
-  $("chk-btn").addEventListener("click", check);
+  $("plan-add").addEventListener("click", addPlan);
+  $("plan-clear").addEventListener("click", () => { plan = []; save(); if (last) render(); });
   $("add-btn").addEventListener("click", addRow);
   $("example").addEventListener("click", () => { fill(EXAMPLE); run(); });
   $("clear").addEventListener("click", () => {
@@ -213,7 +390,8 @@
     form.elements.as_of.value = today();
     $("csv").value = "date,account,type,amount\n";
     $("results").replaceChildren();
-    $("checker").hidden = true;
+    $("planner").hidden = true;
+    plan = [];
     try { localStorage.removeItem(STORE); } catch (_) { /* ignore */ }
   });
   form.addEventListener("submit", (e) => { e.preventDefault(); run(); });

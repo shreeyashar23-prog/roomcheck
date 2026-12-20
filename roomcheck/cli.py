@@ -5,7 +5,7 @@ import argparse
 import sys
 from datetime import date
 
-from .engine import ACCOUNTS, Event, track, track_all
+from .engine import ACCOUNTS, Event, track, track_all, what_if
 from .io import load_events, load_profile, to_cents
 
 NAMES = {"tfsa": "TFSA", "rrsp": "RRSP", "fhsa": "FHSA"}
@@ -33,6 +33,46 @@ def summary(r: dict) -> str:
     if r["total_penalty"]:
         line += f" Penalties so far: {money(r['total_penalty'])} over {len(r['penalty_months'])} month(s)."
     return line
+
+
+def advice(r: dict) -> list[str]:
+    """Plain next steps: how to stop a penalty, and what changes on 1 January."""
+    tips = []
+    nxt = r["next_year"]
+    taxable = max(r["excess"] - r["buffer"], 0)
+    if taxable:
+        monthly = (taxable + 50) // 100
+        tip = f"To stop the penalty, withdraw {money(taxable)} now."
+        if nxt["excess"] <= r["buffer"]:
+            left = 12 - int(r["as_of"][5:7])
+            if left:
+                tip += f" If you wait for 1 January's new room instead, that's {left} more month(s), about {money(monthly * left)}."
+        else:
+            tip += f" New room on 1 January won't cover it, so it keeps costing {money(monthly)} a month."
+        tips.append(tip)
+    if r.get("pending_addback"):
+        tips.append(f"The {money(r['pending_addback'])} you took out this year comes back as room on 1 January {nxt['year']}, not before.")
+    if not r["excess"] or nxt["excess"] < r["excess"]:
+        tips.append(f"On 1 January {nxt['year']} you'll have {money(nxt['room'])} of room" +
+                    (f" (still {money(nxt['excess'])} over)." if nxt["excess"] else "."))
+    return tips
+
+
+def plan_report(out: dict) -> str:
+    name = NAMES[out["result"]["account"]]
+    lines = [f"{name} plan:"]
+    for s in out["steps"]:
+        verb = "put in" if s["kind"] == "contribution" else "take out"
+        if s["ok"]:
+            state = f"ok, {money(s['room_after'])} room left" if not s["excess_after"] else \
+                f"ok, {money(s['excess_after'])} over but inside the buffer"
+        else:
+            state = (f"OVER by {money(s['excess_after'])}, {money(s['monthly_penalty'])}/month penalty. "
+                     f"Only {money(s['room_before'])} fits that day.")
+        lines.append(f"  {s['date']}  {verb} {money(s['amount']):>12}  -> {state}")
+    if len(lines) == 1:
+        lines.append("  (no future transactions for this account)")
+    return "\n".join(lines)
 
 
 def table(r: dict) -> str:
@@ -70,11 +110,13 @@ def main(argv=None) -> int:
     ap.add_argument("--as-of", type=date.fromisoformat, default=date.today(), help="YYYY-MM-DD, default today")
     ap.add_argument("--account", choices=ACCOUNTS, help="only show this account")
     ap.add_argument("--can-i", nargs=2, metavar=("ACCOUNT", "AMOUNT"), help="check a contribution before you make it")
+    ap.add_argument("--plan", metavar="CSV", help="future transactions to try out (same columns as your history)")
     args = ap.parse_args(argv)
 
     try:
         profile = load_profile(args.profile)
         events = load_events(args.transactions)
+        plan = load_events(args.plan) if args.plan else None
     except (OSError, ValueError) as exc:
         print(f"roomcheck: {exc}", file=sys.stderr)
         return 2
@@ -87,11 +129,20 @@ def main(argv=None) -> int:
         print(can_i(profile, events, account, to_cents(args.can_i[1]), args.as_of))
         return 0
 
+    if plan is not None:
+        accounts = [args.account] if args.account else sorted({e.account for e in plan}, key=ACCOUNTS.index)
+        for a in accounts:
+            out = what_if(a, profile, events, plan, args.as_of)
+            print(plan_report(out) if out else f"No {NAMES[a]} set up in your profile.")
+        return 0
+
     results = track_all(profile, events, args.as_of)
     if args.account:
         results = {k: v for k, v in results.items() if k == args.account}
     for r in results.values():
         print(summary(r))
+        for tip in advice(r):
+            print(f"  - {tip}")
     for r in results.values():
         print(f"\n{NAMES[r['account']]}\n{table(r)}")
         for m in r["penalty_months"]:

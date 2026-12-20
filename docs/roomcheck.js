@@ -153,13 +153,13 @@
     let i = 0;
     for (let y = first; y <= asOfYear; y++) {
       const nw = st.startYear(y);
-      snaps.push([`${pad(y, 4)}-01-01`, st.excess]);
+      snaps.push([`${pad(y, 4)}-01-01`, st.excess, st.avail]);
       const row = { year: y, new_room: nw, room_jan1: st.avail, excess_jan1: st.excess, contributions: 0, withdrawals: 0 };
       while (i < mine.length && yearOf(mine[i].date) === y) {
         const e = mine[i];
         if (e.kind === "contribution") { st.contribute(e.amount); row.contributions += e.amount; }
         else { st.withdraw(e.amount); row.withdrawals += e.amount; }
-        snaps.push([e.date, st.excess]);
+        snaps.push([e.date, st.excess, st.avail]);
         i++;
       }
       row.room_end = st.avail;
@@ -168,25 +168,32 @@
     }
 
     const months = [];
-    let j = 0, current = 0;
+    const timeline = [];
+    let j = 0, current = 0, room = 0;
     const endKey = monthOf(asOf);
     for (let y = first, m = 1; `${pad(y, 4)}-${pad(m, 2)}` <= endKey; m === 12 ? (y++, m = 1) : m++) {
       const key = `${pad(y, 4)}-${pad(m, 2)}`;
-      if (j < snaps.length && m === 1 && snaps[j][0] === `${key}-01`) { current = snaps[j][1]; j++; }
+      if (j < snaps.length && m === 1 && snaps[j][0] === `${key}-01`) { current = snaps[j][1]; room = snaps[j][2]; j++; }
       let highest = current;
       while (j < snaps.length && monthOf(snaps[j][0]) === key) {
-        current = snaps[j][1];
+        current = snaps[j][1]; room = snaps[j][2];
         highest = Math.max(highest, current);
         j++;
       }
+      timeline.push({ month: key, room, excess: current, highest });
       const taxable = Math.max(highest - st.buffer, 0);
       if (taxable > 0) months.push({ month: key, excess: highest, penalty: penalty(taxable) });
     }
+
+    const nxt = Object.assign(Object.create(Object.getPrototypeOf(st)), st);
+    nxt.startYear(asOfYear + 1);
 
     return {
       account, as_of: asOf, room: st.avail, excess: st.excess, buffer: st.buffer,
       years: rows, penalty_months: months,
       total_penalty: months.reduce((s, r) => s + r.penalty, 0), warnings,
+      timeline, pending_addback: st.addback || 0,
+      next_year: { year: asOfYear + 1, room: nxt.avail, excess: nxt.excess },
     };
   }
 
@@ -194,6 +201,29 @@
     const out = {};
     for (const a of ACCOUNTS) { const r = track(a, profile, events, asOf); if (r) out[a] = r; }
     return out;
+  }
+
+  // Try out future contributions/withdrawals before making them.
+  function whatIf(account, profile, events, plan, asOf) {
+    const past = events.filter((e) => e.date <= asOf);
+    const mine = plan.filter((e) => e.account === account && e.date > asOf)
+      .map((e, i) => [e, i]).sort((a, b) => (a[0].date < b[0].date ? -1 : a[0].date > b[0].date ? 1 : a[1] - b[1]))
+      .map((x) => x[0]);
+    // Six months past the last step, so the next 1 January shows.
+    const last = mine.reduce((m, e) => (e.date > m ? e.date : m), asOf);
+    const n = Number(last.slice(0, 4)) * 12 + Number(last.slice(5, 7)) - 1 + 6;
+    const ey = Math.floor(n / 12), em = (n % 12) + 1;
+    const days = new Date(Date.UTC(ey, em, 0)).getUTCDate();
+    const result = track(account, profile, past.concat(mine), `${pad(ey, 4)}-${pad(em, 2)}-${pad(days, 2)}`);
+    if (!result) return null;
+    const steps = mine.map((e, i) => {
+      const before = track(account, profile, past.concat(mine.slice(0, i)), e.date);
+      const r = track(account, profile, past.concat(mine.slice(0, i + 1)), e.date);
+      const taxable = Math.max(r.excess - r.buffer, 0);
+      return { date: e.date, kind: e.kind, amount: e.amount, room_before: before.room, room_after: r.room, excess_after: r.excess,
+        ok: taxable === 0, monthly_penalty: penalty(taxable) };
+    });
+    return { result, steps };
   }
 
   // "1,234.50" -> 123450 (half up)
@@ -233,7 +263,7 @@
     });
   }
 
-  const api = { track, trackAll, toCents, parseCsv, tfsaLimit, rrspLimit, TFSA_LIMITS, RRSP_LIMITS, ACCOUNTS };
+  const api = { track, trackAll, whatIf, toCents, parseCsv, tfsaLimit, rrspLimit, TFSA_LIMITS, RRSP_LIMITS, ACCOUNTS };
   if (typeof module !== "undefined" && module.exports) module.exports = api;
   else root.RoomCheck = api;
 })(typeof self !== "undefined" ? self : this);

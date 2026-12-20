@@ -64,3 +64,15 @@ def test_cli_bad_file(capsys, tmp_path):
     bad.write_text("date,account,type,amount\n2026-01-01,lira,c,5\n")
     assert main([str(EXAMPLES / "profile.toml"), str(bad)]) == 2
     assert "unknown account" in capsys.readouterr().err
+
+
+def test_cli_advice_and_plan(capsys):
+    args = [str(EXAMPLES / "profile.toml"), str(EXAMPLES / "transactions.csv"), "--as-of", "2026-12-20"]
+    main(args)
+    out = capsys.readouterr().out
+    assert "To stop the penalty, withdraw $300.00 now." in out
+    assert "On 1 January 2027 you'll have $20,000.00 of room." in out
+    main(args + ["--plan", str(EXAMPLES / "plan.csv")])
+    out = capsys.readouterr().out
+    assert "2026-12-28  put in   $10,000.00  -> ok, $2,500.00 room left" in out
+    assert "OVER by $2,500.00, $25.00/month penalty. Only $2,500.00 fits that day." in out

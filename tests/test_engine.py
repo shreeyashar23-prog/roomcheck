@@ -211,3 +211,50 @@ def test_future_transactions_are_ignored():
 def test_event_validation(bad):
     with pytest.raises(ValueError):
         Event(date(2026, 1, 1), **bad)
+
+
+# ------------------------------------------------------------- new outputs
+
+from roomcheck.engine import what_if  # noqa: E402
+
+
+def test_timeline_has_month_end_room_and_excess():
+    p = Profile(birth_year=1980, tfsa_opening=(2025, 7000 * D))
+    r = track("tfsa", p, [c("2025-03-05", 9000), w("2025-03-20", 2000)], date(2025, 4, 10))
+    tl = {t["month"]: t for t in r["timeline"]}
+    assert tl["2025-02"] == {"month": "2025-02", "room": 7000 * D, "excess": 0, "highest": 0}
+    assert tl["2025-03"] == {"month": "2025-03", "room": 0, "excess": 0, "highest": 2000 * D}
+    assert list(tl)[-1] == "2025-04"
+
+
+def test_pending_addback_and_next_year_outlook():
+    p = Profile(birth_year=1980, tfsa_opening=(2026, 0))
+    r = track("tfsa", p, [w("2026-05-01", 4000)], date(2026, 12, 1))
+    assert r["pending_addback"] == 4000 * D
+    assert r["next_year"] == {"year": 2027, "room": (4000 + 7500) * D, "excess": 0}
+
+
+def test_next_year_absorbs_excess():
+    p = Profile(birth_year=1980, tfsa_opening=(2026, 0))
+    r = track("tfsa", p, [c("2026-11-01", 9000)], date(2026, 12, 1))
+    assert r["next_year"] == {"year": 2027, "room": 0, "excess": 1500 * D}
+
+
+def test_what_if_flags_the_contribution_that_goes_over():
+    p = Profile(birth_year=1980, tfsa_opening=(2026, 7000 * D))
+    past = [w("2026-03-01", 5000)]
+    plan = [c("2027-01-15", 9000), c("2026-12-30", 6000), c("2026-12-31", 2000)]
+    out = what_if("tfsa", p, past, plan, date(2026, 12, 20))
+    assert [(s["date"], s["ok"]) for s in out["steps"]] == [
+        ("2026-12-30", True), ("2026-12-31", False), ("2027-01-15", True)]
+    assert out["steps"][1]["excess_after"] == 1000 * D
+    assert out["steps"][1]["monthly_penalty"] == 10 * D
+    # On 1 Jan 2027: 7,500 new + 5,000 withdrawn - 1,000 excess = 11,500; then 9,000 in.
+    assert out["steps"][2]["room_after"] == 2500 * D
+    assert out["result"]["as_of"] == "2027-07-31"
+
+
+def test_what_if_ignores_plans_in_the_past_and_other_accounts():
+    p = Profile(birth_year=1980, tfsa_opening=(2026, 7000 * D))
+    out = what_if("tfsa", p, [], [c("2026-01-01", 100), c("2026-12-25", 100, "rrsp")], date(2026, 12, 20))
+    assert out["steps"] == []

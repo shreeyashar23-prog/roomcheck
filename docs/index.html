@@ -9,11 +9,11 @@
   :root {
     --bg: #f7f6f2; --card: #fff; --ink: #1d2433; --muted: #5d6677; --line: #e3e1da;
     --good: #1a7f4b; --goodbg: #e8f5ee; --bad: #b42318; --badbg: #fdecea; --warn: #8a5a00; --warnbg: #fff4dc;
-    --accent: #2453c7;
+    --accent: #2453c7; --series: #2453c7; --over: #b42318;
   }
   @media (prefers-color-scheme: dark) {
     :root { --bg: #14161b; --card: #1d2027; --ink: #e8eaef; --muted: #9aa3b2; --line: #2d313a;
-      --good: #5fd39a; --goodbg: #15301f; --bad: #ff8a80; --badbg: #3a1a18; --warn: #f3c463; --warnbg: #332a12; --accent: #8fb0ff; }
+      --good: #5fd39a; --goodbg: #15301f; --bad: #ff8a80; --badbg: #3a1a18; --warn: #f3c463; --warnbg: #332a12; --accent: #8fb0ff; --series: #6f95f0; --over: #f0706a; }
   }
   * { box-sizing: border-box; }
   body { margin: 0; font: 16px/1.5 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; background: var(--bg); color: var(--ink); }
@@ -49,13 +49,32 @@
   .scroll { overflow-x: auto; }
   ul.notes { margin: 8px 0 0; padding-left: 20px; color: var(--muted); font-size: .9rem; }
   footer { color: var(--muted); font-size: .85rem; }
-  .check-result { margin-top: 10px; font-weight: 500; }
+  .tips { margin: 0 0 8px; padding-left: 20px; }
+  .tips li { margin: 2px 0; }
+  .chart { margin: 8px 0 4px; position: relative; }
+  .chart svg { width: 100%; height: auto; display: block; overflow: visible; }
+  .chart .axis { fill: var(--muted); font-size: 11px; }
+  .chart .grid { stroke: var(--line); stroke-width: 1; }
+  .chart .zero { stroke: var(--muted); stroke-width: 1; }
+  .chart .net { fill: none; stroke: var(--series); stroke-width: 2; stroke-linejoin: round; }
+  .chart .net.planned { stroke-dasharray: 5 4; }
+  .chart .overfill { fill: var(--over); opacity: .28; }
+  .chart .buffer { stroke: var(--warn); stroke-dasharray: 3 3; stroke-width: 1; }
+  .chart .lbl { font-size: 11px; fill: var(--muted); }
+  .chart .lbl.over { fill: var(--bad); font-weight: 600; }
+  .chart .cross { stroke: var(--muted); stroke-width: 1; }
+  .chart .dot { fill: var(--series); stroke: var(--card); stroke-width: 2; }
+  .tip { position: absolute; pointer-events: none; background: var(--ink); color: var(--card); font-size: 12px; padding: 6px 8px; border-radius: 6px; white-space: nowrap; transform: translate(-50%, -110%); }
+  .steps { padding-left: 20px; margin: 12px 0 0; }
+  .steps li { margin: 6px 0; }
+  .steps .bad { color: var(--bad); font-weight: 600; }
+  .steps .good { color: var(--good); font-weight: 600; }
 </style>
 </head>
 <body>
 <main>
   <h1>RoomCheck</h1>
-  <p class="lede">How much can you put in your TFSA, RRSP and FHSA today without a CRA penalty? Enter what you know, and your history if you have it. Nothing leaves your browser.</p>
+  <p class="lede">How much can you put in your TFSA, RRSP and FHSA today without a CRA penalty? Enter what you know and your history, see your room month by month, and try out a contribution before you make it. Nothing leaves your browser.</p>
 
   <section class="card">
     <h2>About you</h2>
@@ -115,14 +134,18 @@
 
   <section id="results"></section>
 
-  <section class="card" id="checker" hidden>
-    <h2>Thinking of contributing?</h2>
+  <section class="card" id="planner" hidden>
+    <h2>Plan ahead: try it before you do it</h2>
+    <p class="hint">Add contributions or withdrawals you're thinking about. RoomCheck plays them forward, including the 1 January top-up, and tells you which ones would cost you.</p>
     <div class="row">
-      <label><span>Account</span><select id="chk-account"></select></label>
-      <label><span>Amount ($)</span><input id="chk-amount" inputmode="decimal"></label>
-      <button type="button" id="chk-btn">Check it</button>
+      <label><span>Date</span><input id="plan-date" type="date"></label>
+      <label><span>Account</span><select id="plan-account"></select></label>
+      <label><span>Type</span><select id="plan-type"><option value="contribution">Put in</option><option value="withdrawal">Take out</option></select></label>
+      <label><span>Amount ($)</span><input id="plan-amount" inputmode="decimal"></label>
+      <button type="button" id="plan-add" class="primary">Try it</button>
     </div>
-    <div id="chk-out" class="check-result"></div>
+    <ol id="plan-steps" class="steps"></ol>
+    <div class="row"><button type="button" id="plan-clear">Clear plan</button></div>
   </section>
 
   <section class="card">

@@ -6,11 +6,23 @@
 
 ![CI](https://github.com/shreeyashar23-prog/roomcheck/actions/workflows/ci.yml/badge.svg)
 
-RoomCheck takes what you know (your birth year, the room on your CRA account or Notice of Assessment, and a list of what you put in and took out) and tells you, in one sentence per account, how much you can contribute today. If you've gone over, it tells you by how much, since when, and roughly what the CRA will charge.
+RoomCheck takes what you know (your birth year, the room on your CRA account or Notice of Assessment, and a list of what you put in and took out) and tells you, in one sentence per account, how much you can contribute today. If you've gone over, it tells you by how much, since when, what the CRA will charge, and the cheapest way out. Then it lets you try a contribution **before** you make it.
 
-![RoomCheck results](docs/screenshot.png)
+![RoomCheck demo](docs/demo.gif)
+
+[Watch the demo video (MP4)](docs/demo.mp4)
 
 It runs as a web page (everything stays in your browser) and as a Python command line tool. Both use the same rules, and the tests check that they agree to the cent.
+
+## What makes it different
+
+Most TFSA calculators ask for one number and subtract. RoomCheck replays your actual history the way the CRA does:
+
+- **Month-by-month room chart.** See exactly when you were over and by how much, not just today's total. The CRA penalty is charged on the highest excess in each month, so the month view is the one that matters.
+- **Plan ahead.** Enter contributions or withdrawals you're thinking about and it plays them forward, including the 1 January top-up, and marks each one as fine or as a penalty, with how much would have fit that day.
+- **"Fix it" advice.** If you're over: how much to withdraw to stop the penalty, and what waiting for 1 January would cost instead. If you withdrew this year: when that room actually comes back.
+- **TFSA, RRSP and FHSA together**, each with its own rules (the RRSP's $2,000 buffer, the FHSA's $8,000 carry-forward cap and $40,000 lifetime limit).
+- **Checked against the CRA.** The engine reproduces the CRA's published $109,000 TFSA total for 2026, and 300 random histories run through both the Python and browser engines to prove they agree to the cent.
 
 ## The mistake it catches
 
@@ -25,16 +37,27 @@ RoomCheck shows exactly that:
 ```
 $ roomcheck examples/profile.toml examples/transactions.csv --as-of 2026-12-20
 TFSA: you can contribute $12,500.00 today. Penalties so far: $75.00 over 3 month(s).
+  - On 1 January 2027 you'll have $20,000.00 of room.
 RRSP: you're over by $2,300.00. That costs $3.00 a month until you withdraw it. Penalties so far: $6.00 over 2 month(s).
+  - To stop the penalty, withdraw $300.00 now.
+  - On 1 January 2027 you'll have $9,940.00 of room.
 FHSA: you've used all your room. More opens on 1 January.
+  - On 1 January 2027 you'll have $8,000.00 of room.
 ```
 
-And before you contribute, you can ask:
+And before you contribute, you can try out a plan ([example](examples/plan.csv)):
 
 ```
-$ roomcheck examples/profile.toml examples/transactions.csv --can-i tfsa 15000
-Careful: that puts you $2,500.00 over your TFSA room. The CRA would charge $25.00 a month. The most you can add today is $12,500.00.
+$ roomcheck examples/profile.toml examples/transactions.csv --as-of 2026-12-20 --plan examples/plan.csv
+TFSA plan:
+  2026-12-28  put in   $10,000.00  -> ok, $2,500.00 room left
+  2026-12-30  put in    $5,000.00  -> OVER by $2,500.00, $25.00/month penalty. Only $2,500.00 fits that day.
+  2027-01-05  put in    $7,500.00  -> OVER by $2,500.00, $25.00/month penalty. Only $5,000.00 fits that day.
+FHSA plan:
+  2027-03-01  put in    $8,000.00  -> ok, $0.00 room left
 ```
+
+The fix is obvious once you see it: put $2,500 in now and the rest after 1 January.
 
 ## Why I built this
 
@@ -69,6 +92,7 @@ pip install -e .
 roomcheck examples/profile.toml examples/transactions.csv
 roomcheck my-profile.toml my-history.csv --account tfsa
 roomcheck my-profile.toml my-history.csv --can-i rrsp 5000
+roomcheck my-profile.toml my-history.csv --plan my-plan.csv
 ```
 
 Your profile is a small TOML file ([example](examples/profile.toml)):
@@ -98,15 +122,16 @@ Your history is a CSV ([example](examples/transactions.csv)) with `date,account,
 ```
 roomcheck/
   limits.py    CRA limits by year
-  engine.py    one small state machine per account + a monthly penalty timeline
+  engine.py    one small state machine per account, a monthly timeline, what-if plans
   io.py        TOML profile and CSV reader
-  cli.py       plain-English output
+  cli.py       plain-English output and advice
 docs/
   roomcheck.js the same engine in JavaScript, for the web page
-  index.html   the page (no frameworks, no tracking, no network calls)
+  app.js       the page: results, hand-drawn SVG chart, planner
+  index.html   no frameworks, no tracking, no network calls
 tests/
   test_engine.py       the rules, one test per edge case
-  test_js_parity.py    300 random histories through both engines, compared to the cent
+  test_js_parity.py    300 random histories and plans through both engines, compared to the cent
 ```
 
 Each account keeps two numbers: **room left** and **excess**. On 1 January it gains the year's new room, which first pays off any excess. A contribution uses room first; anything beyond becomes excess. Withdrawals follow each account's own rule. Every change is recorded on a timeline, and the penalty for each month is 1% of the highest excess on that timeline during the month. All money is in integer cents so Python and JavaScript round identically.
