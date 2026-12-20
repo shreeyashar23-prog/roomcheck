@@ -2,6 +2,8 @@
 
 **Know your TFSA, RRSP and FHSA contribution room before the CRA tells you.**
 
+**[Try it live](https://shreeyashar23-prog.github.io/roomcheck/)** · runs entirely in your browser, nothing is sent anywhere
+
 ![CI](https://github.com/shreeyashar23-prog/roomcheck/actions/workflows/ci.yml/badge.svg)
 
 RoomCheck takes what you know (your birth year, the room on your CRA account or Notice of Assessment, and a list of what you put in and took out) and tells you, in one sentence per account, how much you can contribute today. If you've gone over, it tells you by how much, since when, and roughly what the CRA will charge.
@@ -58,7 +60,7 @@ All limits are in [`roomcheck/limits.py`](roomcheck/limits.py), copied from the 
 
 ## Use it
 
-**In the browser:** open [`docs/index.html`](docs/index.html). There's nothing to install; it loads an example you can replace with your own numbers.
+**In the browser:** use the [live page](https://shreeyashar23-prog.github.io/roomcheck/), or open [`docs/index.html`](docs/index.html) locally. There's nothing to install; it loads an example you can replace with your own numbers.
 
 **On the command line** (Python 3.11+, no dependencies):
 
