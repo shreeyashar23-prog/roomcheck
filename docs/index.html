@@ -1,0 +1,145 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>RoomCheck: TFSA, RRSP and FHSA room tracker</title>
+<meta name="description" content="Know your TFSA, RRSP and FHSA contribution room before the CRA tells you. Runs entirely in your browser.">
+<style>
+  :root {
+    --bg: #f7f6f2; --card: #fff; --ink: #1d2433; --muted: #5d6677; --line: #e3e1da;
+    --good: #1a7f4b; --goodbg: #e8f5ee; --bad: #b42318; --badbg: #fdecea; --warn: #8a5a00; --warnbg: #fff4dc;
+    --accent: #2453c7;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root { --bg: #14161b; --card: #1d2027; --ink: #e8eaef; --muted: #9aa3b2; --line: #2d313a;
+      --good: #5fd39a; --goodbg: #15301f; --bad: #ff8a80; --badbg: #3a1a18; --warn: #f3c463; --warnbg: #332a12; --accent: #8fb0ff; }
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; font: 16px/1.5 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; background: var(--bg); color: var(--ink); }
+  main { max-width: 920px; margin: 0 auto; padding: 32px 20px 64px; }
+  h1 { font-size: 2rem; margin: 0 0 4px; letter-spacing: -0.02em; }
+  h2 { font-size: 1.15rem; margin: 0 0 12px; }
+  .lede { color: var(--muted); margin: 0 0 24px; font-size: 1.05rem; }
+  .card { background: var(--card); border: 1px solid var(--line); border-radius: 12px; padding: 20px; margin-bottom: 16px; }
+  .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 12px 16px; }
+  label { display: block; font-size: .85rem; color: var(--muted); }
+  label span { display: block; margin-bottom: 4px; }
+  input, select, textarea, button { font: inherit; color: inherit; }
+  input, select, textarea { width: 100%; padding: 8px 10px; border: 1px solid var(--line); border-radius: 8px; background: var(--bg); }
+  textarea { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: .85rem; min-height: 180px; }
+  button { border: 1px solid var(--line); background: var(--card); border-radius: 8px; padding: 8px 14px; cursor: pointer; }
+  button.primary { background: var(--accent); color: #fff; border-color: var(--accent); }
+  .row { display: flex; gap: 8px; flex-wrap: wrap; align-items: end; margin-top: 12px; }
+  .row > label { flex: 1 1 120px; }
+  .hint { font-size: .8rem; color: var(--muted); margin: 6px 0 0; }
+  fieldset { border: 0; padding: 0; margin: 0 0 16px; }
+  legend { font-weight: 600; margin-bottom: 8px; }
+  .error { color: var(--bad); background: var(--badbg); padding: 10px 12px; border-radius: 8px; margin-top: 12px; }
+  .headline { font-size: 1.25rem; font-weight: 600; padding: 14px 16px; border-radius: 10px; margin: 0 0 12px; }
+  .ok { background: var(--goodbg); color: var(--good); }
+  .over { background: var(--badbg); color: var(--bad); }
+  .buffer { background: var(--warnbg); color: var(--warn); }
+  table { width: 100%; border-collapse: collapse; font-size: .9rem; font-variant-numeric: tabular-nums; }
+  th, td { text-align: right; padding: 6px 8px; border-bottom: 1px solid var(--line); white-space: nowrap; }
+  th:first-child, td:first-child { text-align: left; }
+  th { color: var(--muted); font-weight: 500; }
+  tr.bad td { color: var(--bad); }
+  details summary { cursor: pointer; color: var(--accent); margin: 8px 0; }
+  .scroll { overflow-x: auto; }
+  ul.notes { margin: 8px 0 0; padding-left: 20px; color: var(--muted); font-size: .9rem; }
+  footer { color: var(--muted); font-size: .85rem; }
+  .check-result { margin-top: 10px; font-weight: 500; }
+</style>
+</head>
+<body>
+<main>
+  <h1>RoomCheck</h1>
+  <p class="lede">How much can you put in your TFSA, RRSP and FHSA today without a CRA penalty? Enter what you know, and your history if you have it. Nothing leaves your browser.</p>
+
+  <section class="card">
+    <h2>About you</h2>
+    <form id="profile">
+      <fieldset>
+        <div class="grid">
+          <label><span>Birth year</span><input name="birth_year" type="number" min="1900" max="2030" required></label>
+          <label><span>Became a Canadian resident (year, if not always)</span><input name="resident_since" type="number" min="1900" max="2030"></label>
+          <label><span>Years you lived abroad (comma separated)</span><input name="nonresident_years" placeholder="e.g. 2021, 2022"></label>
+          <label><span>Today's date</span><input name="as_of" type="date"></label>
+        </div>
+      </fieldset>
+      <fieldset>
+        <legend>TFSA</legend>
+        <div class="grid">
+          <label><span>Room on 1 January (from CRA My Account)</span><input name="tfsa_room" inputmode="decimal" placeholder="optional"></label>
+          <label><span>…of year</span><input name="tfsa_year" type="number" min="2009" max="2030"></label>
+        </div>
+        <p class="hint">Leave blank and RoomCheck rebuilds your room from 2009 (or the year you turned 18) using your transactions below.</p>
+      </fieldset>
+      <fieldset>
+        <legend>RRSP</legend>
+        <div class="grid">
+          <label><span>RRSP deduction limit (from your Notice of Assessment)</span><input name="rrsp_room" inputmode="decimal" placeholder="optional"></label>
+          <label><span>…for tax year</span><input name="rrsp_year" type="number" min="1990" max="2030"></label>
+          <label><span>Earned income that year (for next year's estimate)</span><input name="rrsp_income" inputmode="decimal" placeholder="optional"></label>
+          <label><span>Pension adjustment that year</span><input name="rrsp_pa" inputmode="decimal" placeholder="0"></label>
+        </div>
+      </fieldset>
+      <fieldset>
+        <legend>FHSA</legend>
+        <div class="grid">
+          <label><span>Year you opened your FHSA</span><input name="fhsa_opened" type="number" min="2023" max="2030" placeholder="leave blank if none"></label>
+        </div>
+      </fieldset>
+    </form>
+  </section>
+
+  <section class="card">
+    <h2>Your contributions and withdrawals</h2>
+    <div class="row" id="adder">
+      <label><span>Date</span><input id="add-date" type="date"></label>
+      <label><span>Account</span><select id="add-account"><option value="tfsa">TFSA</option><option value="rrsp">RRSP</option><option value="fhsa">FHSA</option></select></label>
+      <label><span>Type</span><select id="add-type"><option value="contribution">Put in</option><option value="withdrawal">Took out</option></select></label>
+      <label><span>Amount ($)</span><input id="add-amount" inputmode="decimal"></label>
+      <button type="button" id="add-btn">Add</button>
+    </div>
+    <p class="hint">Or paste a CSV with the columns <code>date,account,type,amount</code>.</p>
+    <textarea id="csv" spellcheck="false"></textarea>
+    <div class="row">
+      <button type="button" class="primary" id="run">Check my room</button>
+      <button type="button" id="example">Load an example</button>
+      <button type="button" id="clear">Clear everything</button>
+    </div>
+    <div id="error" class="error" hidden></div>
+  </section>
+
+  <section id="results"></section>
+
+  <section class="card" id="checker" hidden>
+    <h2>Thinking of contributing?</h2>
+    <div class="row">
+      <label><span>Account</span><select id="chk-account"></select></label>
+      <label><span>Amount ($)</span><input id="chk-amount" inputmode="decimal"></label>
+      <button type="button" id="chk-btn">Check it</button>
+    </div>
+    <div id="chk-out" class="check-result"></div>
+  </section>
+
+  <section class="card">
+    <h2>The rules RoomCheck uses</h2>
+    <ul class="notes">
+      <li><b>TFSA:</b> new room every 1 January once you're 18 and a resident ($7,000 in 2026, $7,500 in 2027). Withdrawals come back as room on the <i>next</i> 1 January, so putting money back the same year can push you over.</li>
+      <li><b>RRSP:</b> 18% of last year's earned income, up to the annual maximum ($33,810 for 2026, $35,390 for 2027), minus your pension adjustment. Unused room carries forward. You can be up to $2,000 over without a penalty.</li>
+      <li><b>FHSA:</b> $8,000 a year from the year you open it, plus up to $8,000 of unused room from last year, $40,000 in total.</li>
+      <li><b>Penalty:</b> 1% a month on the highest amount you were over during that month, even if it was only for a day.</li>
+      <li>Limits are from the CRA's published tables. Not covered: Home Buyers' and Lifelong Learning Plan repayments, RRSP-to-FHSA transfers, spousal RRSPs, and over-contributions before age 18. This is an estimate; your CRA My Account is the official number.</li>
+    </ul>
+  </section>
+
+  <footer>Open source on GitHub. Your data is saved only in this browser (localStorage).</footer>
+</main>
+
+<script src="roomcheck.js"></script>
+<script src="app.js"></script>
+</body>
+</html>

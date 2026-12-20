@@ -1,0 +1,14 @@
+date,account,type,amount
+2017-03-01,tfsa,contribution,5500
+2019-06-15,tfsa,contribution,12000
+2021-02-10,tfsa,withdrawal,8000
+2021-09-01,tfsa,contribution,9000
+2024-01-15,tfsa,contribution,30000
+2024-05-01,fhsa,contribution,8000
+2025-03-10,tfsa,withdrawal,15000
+2025-03-03,fhsa,contribution,6000
+2025-10-01,tfsa,contribution,15000
+2026-01-20,tfsa,contribution,7000
+2026-02-01,rrsp,contribution,5000
+2026-02-14,fhsa,contribution,10000
+2026-11-30,rrsp,contribution,6500

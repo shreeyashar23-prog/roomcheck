@@ -1,0 +1,23 @@
+# Your profile. Only birth_year is required.
+birth_year = 1998
+resident_since = 2015        # the year you became a Canadian resident (leave out if always)
+nonresident_years = []       # any years you lived outside Canada
+
+[tfsa]
+# Optional but recommended: copy "TFSA room available on January 1" from CRA My Account.
+# Without it, RoomCheck rebuilds your room from 2009 (or the year you turned 18) using your transactions.
+# opening_year = 2026
+# opening_room = 14500
+
+[rrsp]
+# "RRSP deduction limit for 2026" from your 2025 Notice of Assessment.
+opening_year = 2026
+opening_room = 9200
+# Earned income for each year after that, so next year's room can be estimated.
+[rrsp.earned_income]
+2026 = 68000
+[rrsp.pension_adjustment]
+# 2026 = 0
+
+[fhsa]
+opened = 2024
