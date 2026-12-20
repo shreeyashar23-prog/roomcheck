@@ -103,8 +103,40 @@ def can_i(profile, events, account: str, amount: int, today: date) -> str:
     return msg
 
 
+def import_main(argv) -> int:
+    from .importer import import_csv, to_roomcheck_csv
+
+    ap = argparse.ArgumentParser(prog="roomcheck import",
+                                 description="Turn a bank or brokerage CSV export into a RoomCheck history file.")
+    ap.add_argument("export", help="the CSV you downloaded")
+    ap.add_argument("--account", choices=ACCOUNTS, help="use this account when a row doesn't say")
+    ap.add_argument("-o", "--out", help="write the history here (default: print it)")
+    args = ap.parse_args(argv)
+    try:
+        with open(args.export, encoding="utf-8-sig", errors="replace") as f:
+            result = import_csv(f.read(), args.account)
+    except (OSError, ValueError) as exc:
+        print(f"roomcheck: {exc}", file=sys.stderr)
+        return 2
+    text = to_roomcheck_csv(result["events"])
+    if args.out:
+        with open(args.out, "w", encoding="utf-8") as f:
+            f.write(text)
+    else:
+        sys.stdout.write(text)
+    report = sys.stderr if not args.out else sys.stdout
+    print(f"Found {len(result['events'])} contribution(s)/withdrawal(s); skipped {len(result['skipped'])} row(s).", file=report)
+    for sk in result["skipped"]:
+        print(f"  line {sk['line']}: skipped, {sk['reason']}", file=report)
+    return 0
+
+
 def main(argv=None) -> int:
-    ap = argparse.ArgumentParser(prog="roomcheck", description="Track TFSA, RRSP and FHSA contribution room.")
+    argv = sys.argv[1:] if argv is None else argv
+    if argv and argv[0] == "import":
+        return import_main(argv[1:])
+    ap = argparse.ArgumentParser(prog="roomcheck", description="Track TFSA, RRSP and FHSA contribution room. "
+                                 "Use 'roomcheck import EXPORT.csv' to convert a bank or brokerage export first.")
     ap.add_argument("profile", help="your profile, a .toml file (see examples/profile.toml)")
     ap.add_argument("transactions", help="CSV with columns date,account,type,amount")
     ap.add_argument("--as-of", type=date.fromisoformat, default=date.today(), help="YYYY-MM-DD, default today")

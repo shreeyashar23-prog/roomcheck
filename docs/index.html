@@ -65,6 +65,12 @@
   .chart .cross { stroke: var(--muted); stroke-width: 1; }
   .chart .dot { fill: var(--series); stroke: var(--card); stroke-width: 2; }
   .tip { position: absolute; pointer-events: none; background: var(--ink); color: var(--card); font-size: 12px; padding: 6px 8px; border-radius: 6px; white-space: nowrap; transform: translate(-50%, -110%); }
+  .import { border: 1px dashed var(--line); border-radius: 10px; padding: 12px 14px; margin: 0 0 12px; }
+  .import p { margin: 0; }
+  .import.dragging { border-color: var(--accent); background: var(--bg); }
+  .import input[type=file] { padding: 6px; }
+  #import-result { margin-top: 10px; font-size: .9rem; }
+  #import-result ul { margin: 4px 0 0; padding-left: 20px; }
   .steps { padding-left: 20px; margin: 12px 0 0; }
   .steps li { margin: 6px 0; }
   .steps .bad { color: var(--bad); font-weight: 600; }
@@ -115,6 +121,14 @@
 
   <section class="card">
     <h2>Your contributions and withdrawals</h2>
+    <div class="import" id="import-drop">
+      <p><b>Import from your bank or brokerage.</b> Download your account activity as a CSV and drop it here. RoomCheck keeps the contributions and withdrawals and skips trades, dividends, interest and fees. The file is read in your browser and never uploaded.</p>
+      <div class="row">
+        <label><span>Activity export (.csv)</span><input id="import-file" type="file" accept=".csv,text/csv"></label>
+        <label><span>If a row doesn't say which account</span><select id="import-account"><option value="">Ask me (skip it)</option><option value="tfsa">TFSA</option><option value="rrsp">RRSP</option><option value="fhsa">FHSA</option></select></label>
+      </div>
+      <div id="import-result" class="hint" hidden></div>
+    </div>
     <div class="row" id="adder">
       <label><span>Date</span><input id="add-date" type="date"></label>
       <label><span>Account</span><select id="add-account"><option value="tfsa">TFSA</option><option value="rrsp">RRSP</option><option value="fhsa">FHSA</option></select></label>
@@ -122,7 +136,7 @@
       <label><span>Amount ($)</span><input id="add-amount" inputmode="decimal"></label>
       <button type="button" id="add-btn">Add</button>
     </div>
-    <p class="hint">Or paste a CSV with the columns <code>date,account,type,amount</code>.</p>
+    <p class="hint">Or type them in, or paste a CSV with the columns <code>date,account,type,amount</code>.</p>
     <textarea id="csv" spellcheck="false"></textarea>
     <div class="row">
       <button type="button" class="primary" id="run">Check my room</button>

@@ -357,6 +357,45 @@
     }
   }
 
+  function importFile(file) {
+    const out = $("import-result");
+    const reader = new FileReader();
+    reader.addEventListener("load", () => {
+      out.replaceChildren();
+      out.hidden = false;
+      try {
+        const acct = $("import-account").value || null;
+        const r = RC.importCsv(String(reader.result), acct);
+        // Merge with what's already there, without duplicating identical rows.
+        const key = (e) => `${e.date}|${e.account}|${e.kind}|${e.amount}`;
+        let existing = [];
+        try { existing = RC.parseCsv($("csv").value); } catch (_) { existing = []; }
+        const have = new Set(existing.map(key));
+        const fresh = RC.toRoomcheckCsv(r.events.filter((e) => !have.has(key(e)))).trim().split("\n").slice(1);
+        let text = $("csv").value.trim() || "date,account,type,amount";
+        if (fresh.length) text += "\n" + fresh.join("\n");
+        $("csv").value = text;
+        const cols = [r.columns.date, r.columns.amount || [r.columns.credit, r.columns.debit].filter(Boolean).join(" / "),
+          r.columns.account, ...r.columns.description].filter(Boolean);
+        out.appendChild(el("p", null, `Added ${fresh.length} transaction(s) from ${file.name}` +
+          (r.events.length > fresh.length ? ` (${r.events.length - fresh.length} were already listed)` : "") +
+          `. Read columns: ${cols.join(", ")}.`));
+        if (r.skipped.length) {
+          const det = el("details");
+          det.appendChild(el("summary", null, `Skipped ${r.skipped.length} row(s): see why`));
+          const ul = el("ul");
+          for (const sk of r.skipped) ul.appendChild(el("li", null, `Line ${sk.line}: ${sk.reason}. ${sk.text}`));
+          det.appendChild(ul);
+          out.appendChild(det);
+        }
+        run();
+      } catch (e) {
+        out.appendChild(el("p", "bad", `Couldn't read ${file.name}: ${e.message}`));
+      }
+    });
+    reader.readAsText(file);
+  }
+
   function addRow() {
     const d = $("add-date").value, amt = $("add-amount").value.trim();
     if (!d || !amt) return;
@@ -382,6 +421,16 @@
 
   $("run").addEventListener("click", run);
   $("plan-add").addEventListener("click", addPlan);
+  const drop = $("import-drop");
+  drop.addEventListener("dragover", (e) => { e.preventDefault(); drop.classList.add("dragging"); });
+  drop.addEventListener("dragleave", () => drop.classList.remove("dragging"));
+  drop.addEventListener("drop", (e) => {
+    e.preventDefault();
+    drop.classList.remove("dragging");
+    const f = e.dataTransfer.files[0];
+    if (f) importFile(f);
+  });
+  $("import-file").addEventListener("change", (e) => { const f = e.target.files[0]; if (f) importFile(f); e.target.value = ""; });
   $("plan-clear").addEventListener("click", () => { plan = []; save(); if (last) render(); });
   $("add-btn").addEventListener("click", addRow);
   $("example").addEventListener("click", () => { fill(EXAMPLE); run(); });

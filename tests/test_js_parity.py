@@ -76,3 +76,26 @@ def test_js_matches_python():
         assert got == want, (p, as_of)
         want_wi = json.loads(json.dumps([what_if(a, p, events, plan, as_of) for a in ACCOUNTS]))
         assert got_wi == want_wi, (p, as_of, plan)
+
+
+IMPORT_CASES = [
+    ((Path(__file__).parent.parent / "examples/imports/brokerage-activity.csv").read_text(), None),
+    ((Path(__file__).parent.parent / "examples/imports/bank-statement.csv").read_text(), "fhsa"),
+    ("\ufeffDate,Description,Amount\r\n2026-01-05,Contribution,\"1,500.50\"\r\n05-Feb-2026,Withdrawal,(200)\r\n"
+     "Mar 3, 2026,Dividend,4.10\r\n2026-04-01,Transfer in,900\r\nbad,Deposit,1\r\n2026-05-01,Deposit,\r\n", "tfsa"),
+    ("Posting_Date,Plan Type,Debit,Credit\n31/01/2026,RRSP,,250\n02/02/2026,RRSP,100,\n03/02/2026,Cash,,9\n", None),
+    ("Date,Amount\n2026-01-05,500\n2026-02-05,-200\n2026-03-05,0\n", "rrsp"),
+]
+
+
+def test_js_importer_matches_python():
+    from roomcheck.importer import import_csv, to_roomcheck_csv
+    payload = {"imports": [[t, a] for t, a in IMPORT_CASES]}
+    proc = subprocess.run([NODE, str(HERE / "js_parity.js")], input=json.dumps(payload),
+                          capture_output=True, text=True, check=True)
+    js = json.loads(proc.stdout)["imports"]
+    for (text, acct), got in zip(IMPORT_CASES, js):
+        want = import_csv(text, acct)
+        assert got["csv"] == to_roomcheck_csv(want["events"])
+        assert got["skipped"] == want["skipped"]
+        assert got["columns"] == want["columns"]

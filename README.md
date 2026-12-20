@@ -22,6 +22,7 @@ Most TFSA calculators ask for one number and subtract. RoomCheck replays your ac
 - **Plan ahead.** Enter contributions or withdrawals you're thinking about and it plays them forward, including the 1 January top-up, and marks each one as fine or as a penalty, with how much would have fit that day.
 - **"Fix it" advice.** If you're over: how much to withdraw to stop the penalty, and what waiting for 1 January would cost instead. If you withdrew this year: when that room actually comes back.
 - **TFSA, RRSP and FHSA together**, each with its own rules (the RRSP's $2,000 buffer, the FHSA's $8,000 carry-forward cap and $40,000 lifetime limit).
+- **Import your real history.** Drop a bank or brokerage CSV export on the page and it keeps the contributions and withdrawals, skips trades, dividends and fees, and tells you why for every row it skipped.
 - **Checked against the CRA.** The engine reproduces the CRA's published $109,000 TFSA total for 2026, and 300 random histories run through both the Python and browser engines to prove they agree to the cent.
 
 ## The mistake it catches
@@ -117,28 +118,81 @@ opened = 2024
 
 Your history is a CSV ([example](examples/transactions.csv)) with `date,account,type,amount`. `type` is `contribution` or `withdrawal` (`deposit`, `c` and `w` also work).
 
+### Import from your bank or brokerage
+
+You don't have to type your history. Download your account activity as a CSV and either drop it on the web page or convert it on the command line:
+
+```
+$ roomcheck import examples/imports/brokerage-activity.csv -o history.csv
+Found 4 contribution(s)/withdrawal(s); skipped 4 row(s).
+  line 3: skipped, trade
+  line 4: skipped, dividend
+  line 8: skipped, fee
+  line 9: skipped, transfer between accounts or institutions (doesn't change room if it was a direct transfer; check by hand)
+```
+
+The importer finds the date, amount (or debit/credit), description and account columns by name, understands common date formats (`2026-01-05`, `01/05/2026`, `05-Jan-2026`, `Jan 5, 2026`), and works out the account from an account column or the description. Use `--account tfsa` for files that don't say. Transfers are flagged rather than counted, because a direct transfer between institutions doesn't use room but a withdrawal and re-deposit does. The two sample files in [`examples/imports/`](examples/imports/) are made-up layouts in the style of typical exports.
+
 ## How it works
+
+### Architecture
+
+```mermaid
+flowchart LR
+    A[Bank / brokerage<br/>CSV export] -->|importer| B[History<br/>date, account, type, amount]
+    P[Profile<br/>birth year, NOA room, income] --> E
+    B --> E[Engine<br/>one state machine per account]
+    L[CRA limits<br/>by year] --> E
+    E --> T[Monthly timeline<br/>room + highest excess]
+    T --> R[Room today, penalties,<br/>fix-it advice, next 1 Jan]
+    F[Planned transactions] -->|what-if| E
+    R --> CLI[Python CLI]
+    R --> WEB[Web page<br/>JS port of the engine]
+```
+
+The same engine exists twice: in Python (`roomcheck/`) for the command line and tests, and in plain JavaScript (`docs/roomcheck.js`) so the web page runs with no server and no data leaving the browser. A parity test keeps the two identical.
+
+### The engine
+
+Each account is a small state machine with two numbers: **room left** and **excess**.
+
+1. **1 January:** the account gains that year's new room (TFSA limit, 18% of last year's income for an RRSP, $8,000 plus carry-forward for an FHSA). New room pays off any excess first, and for a TFSA, last year's withdrawals are added back here and only here.
+2. **Contribution:** uses room first; anything beyond becomes excess.
+3. **Withdrawal:** follows the account's rule. A TFSA withdrawal first reduces any excess (that "qualifying portion" is never added back), and the rest returns as room next January. RRSP and FHSA withdrawals never restore room.
+4. **Timeline:** after every change the engine records `(date, excess, room)`. The penalty for each month is 1% of the *highest* excess that month (above the $2,000 buffer for an RRSP), which is how the CRA computes it, and why being over for three days still costs a full month.
+
+`what_if()` is the same replay with your planned transactions added. It reports where you stand right after each step and plays forward six months past the last one, so the next 1 January is always visible.
+
+### Design decisions
+
+- **Integer cents everywhere.** Floats would make `0.1 + 0.2` errors show up as one-cent disagreements between Python and JavaScript. Every amount is an `int` of cents and rounding is explicitly half-up.
+- **Replay, don't subtract.** Room depends on *when* things happened (withdrawals only return in January; excess is charged per month), so the engine replays the history in date order instead of summing totals.
+- **Two engines, one truth.** Rather than trust a port by eye, `tests/test_js_parity.py` feeds 300 random histories and plans and a set of messy CSV exports through both and compares every field.
+- **Explain what was skipped.** The importer never silently drops a row; every skipped line comes back with a reason (trade, dividend, fee, unclear transfer, no date).
+- **No dependencies.** The Python package uses only the standard library and the page uses no framework, so there's nothing to install or audit.
+
+### Code map
 
 ```
 roomcheck/
-  limits.py    CRA limits by year
-  engine.py    one small state machine per account, a monthly timeline, what-if plans
-  io.py        TOML profile and CSV reader
-  cli.py       plain-English output and advice
+  limits.py    CRA limits by year, from canada.ca
+  engine.py    account state machines, monthly timeline, what_if()
+  importer.py  bank/brokerage CSV export -> history
+  io.py        TOML profile and CSV history reader
+  cli.py       plain-English output, advice, plan and import commands
 docs/
-  roomcheck.js the same engine in JavaScript, for the web page
-  app.js       the page: results, hand-drawn SVG chart, planner
+  roomcheck.js the engine and importer in JavaScript
+  app.js       the page: results, SVG chart, planner, file import
   index.html   no frameworks, no tracking, no network calls
-tests/
+tests/         68 tests
   test_engine.py       the rules, one test per edge case
-  test_js_parity.py    300 random histories and plans through both engines, compared to the cent
+  test_importer.py     column detection, date formats, what gets skipped
+  test_js_parity.py    Python and JavaScript compared to the cent
 ```
-
-Each account keeps two numbers: **room left** and **excess**. On 1 January it gains the year's new room, which first pays off any excess. A contribution uses room first; anything beyond becomes excess. Withdrawals follow each account's own rule. Every change is recorded on a timeline, and the penalty for each month is 1% of the highest excess on that timeline during the month. All money is in integer cents so Python and JavaScript round identically.
 
 ```bash
 pip install -e ".[dev]"
-pytest -q            # the JS parity test runs if Node.js is installed
+pytest -q            # the JS parity tests run if Node.js is installed
 ```
 
 ## Not covered (yet)

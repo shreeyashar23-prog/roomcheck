@@ -76,3 +76,14 @@ def test_cli_advice_and_plan(capsys):
     out = capsys.readouterr().out
     assert "2026-12-28  put in   $10,000.00  -> ok, $2,500.00 room left" in out
     assert "OVER by $2,500.00, $25.00/month penalty. Only $2,500.00 fits that day." in out
+
+
+def test_cli_import(capsys, tmp_path):
+    out = tmp_path / "history.csv"
+    assert main(["import", str(EXAMPLES / "imports" / "bank-statement.csv"), "--account", "fhsa", "-o", str(out)]) == 0
+    assert out.read_text().splitlines()[1] == "2026-02-14,fhsa,contribution,10000.00"
+    printed = capsys.readouterr().out
+    assert "Found 3 contribution(s)/withdrawal(s); skipped 1 row(s)." in printed
+    assert "line 3: skipped, interest" in printed
+    # the imported file works as a history
+    assert main([str(EXAMPLES / "profile.toml"), str(out), "--as-of", "2026-12-20", "--account", "fhsa"]) == 0

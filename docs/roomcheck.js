@@ -263,7 +263,140 @@
     });
   }
 
-  const api = { track, trackAll, whatIf, toCents, parseCsv, tfsaLimit, rrspLimit, TFSA_LIMITS, RRSP_LIMITS, ACCOUNTS };
+  // ---------------------------------------------------------------- import
+  // Port of roomcheck/importer.py: turn a bank/brokerage CSV export into events.
+  const DATE_COLS = ["date", "transaction date", "trade date", "settlement date", "process date", "posted date",
+    "posting date", "effective date"];
+  const AMOUNT_COLS = ["amount", "net amount", "amount (cad)", "cad amount", "value", "total"];
+  const CREDIT_COLS = ["credit", "deposit", "deposits", "money in", "paid in"];
+  const DEBIT_COLS = ["debit", "withdrawal", "withdrawals", "money out", "paid out"];
+  const DESC_COLS = ["type", "transaction type", "activity type", "action", "transaction", "description", "details",
+    "activity", "memo", "narrative"];
+  const ACCOUNT_COLS = ["account", "account type", "account name", "account number", "plan", "plan type"];
+  const SKIP_WORDS = [
+    ["transfer", "transfer between accounts or institutions (doesn't change room if it was a direct transfer; check by hand)"],
+    ["dividend", "dividend"], ["interest", "interest"], ["distribution", "distribution"],
+    ["buy", "trade"], ["sell", "trade"], ["bought", "trade"], ["sold", "trade"], ["trade", "trade"],
+    ["fee", "fee"], ["tax", "tax withholding"], ["reinvest", "reinvestment"], ["split", "stock split"],
+  ];
+  const CONTRIB_WORDS = ["contribution", "contrib", "deposit", "cont ", "lump sum", "pac ", "pre-authorized", "preauthorized"];
+  const WITHDRAW_WORDS = ["withdrawal", "withdraw", "wdl", "redemption", "payout"];
+  const MONTH_NUM = { jan: 1, feb: 2, mar: 3, apr: 4, may: 5, jun: 6, jul: 7, aug: 8, sep: 9, oct: 10, nov: 11, dec: 12 };
+
+  const norm = (h) => (h || "").trim().toLowerCase().replace(/_/g, " ").replace(/\s+/g, " ");
+  const pickCol = (headers, names) => { for (const n of names) { const i = headers.indexOf(n); if (i >= 0) return i; } return -1; };
+
+  function accountFromText(text) {
+    const t = " " + norm(text) + " ";
+    if (t.includes("fhsa") || t.includes("first home")) return "fhsa";
+    if (t.includes("tfsa") || t.includes("tax-free") || t.includes("tax free") || t.includes("celi")) return "tfsa";
+    if (t.includes("rrsp") || t.includes(" rsp") || t.includes("retirement savings") || t.includes("reer")) return "rrsp";
+    return null;
+  }
+
+  function makeDate(y, m, d) {
+    const dt = new Date(Date.UTC(y, m - 1, d));
+    if (y < 1 || dt.getUTCFullYear() !== y || dt.getUTCMonth() !== m - 1 || dt.getUTCDate() !== d) throw new Error("bad date");
+    return `${pad(y, 4)}-${pad(m, 2)}-${pad(d, 2)}`;
+  }
+
+  function parseDate(text, dayFirst) {
+    const t = text.trim();
+    let m = t.match(/^(\d{4})[-/.](\d{1,2})[-/.](\d{1,2})/);
+    if (m) return makeDate(+m[1], +m[2], +m[3]);
+    m = t.match(/^(\d{1,2})[/.-](\d{1,2})[/.-](\d{4})/);
+    if (m) return dayFirst ? makeDate(+m[3], +m[2], +m[1]) : makeDate(+m[3], +m[1], +m[2]);
+    m = t.match(/^(\d{1,2})[ -]([A-Za-z]{3})[A-Za-z]*\.?[ ,-]*(\d{4})/);
+    if (m && MONTH_NUM[m[2].toLowerCase()]) return makeDate(+m[3], MONTH_NUM[m[2].toLowerCase()], +m[1]);
+    m = t.match(/^([A-Za-z]{3})[A-Za-z]*\.? (\d{1,2}),? (\d{4})/);
+    if (m && MONTH_NUM[m[1].toLowerCase()]) return makeDate(+m[3], MONTH_NUM[m[1].toLowerCase()], +m[2]);
+    throw new Error(`can't read date ${JSON.stringify(text)}`);
+  }
+
+  function centsOrNull(text) {
+    const t = (text || "").trim().replace(/\(/g, "-").replace(/\)/g, "");
+    if (t === "" || t === "-") return null;
+    try { return toCents(t); } catch (_) { return null; }
+  }
+
+  // RFC 4180-ish: quoted fields, doubled quotes, CRLF.
+  function csvRows(text) {
+    const rows = []; let row = [], cell = "", q = false;
+    for (let i = 0; i < text.length; i++) {
+      const ch = text[i];
+      if (q) {
+        if (ch === '"') { if (text[i + 1] === '"') { cell += '"'; i++; } else q = false; }
+        else cell += ch;
+      } else if (ch === '"') q = true;
+      else if (ch === ",") { row.push(cell); cell = ""; }
+      else if (ch === "\n" || ch === "\r") {
+        if (ch === "\r" && text[i + 1] === "\n") i++;
+        row.push(cell); rows.push(row); row = []; cell = "";
+      } else cell += ch;
+    }
+    if (cell !== "" || row.length) { row.push(cell); rows.push(row); }
+    return rows;
+  }
+
+  function importCsv(text, defaultAccount) {
+    if (defaultAccount != null && !ACCOUNTS.includes(defaultAccount)) throw new Error(`unknown account ${JSON.stringify(defaultAccount)}`);
+    const rows = csvRows(text.replace(/^\ufeff+/, "")).filter((r) => r.some((c) => c.trim()));
+    if (!rows.length) throw new Error("the file is empty");
+    const headers = rows[0].map(norm);
+    const col = {
+      date: pickCol(headers, DATE_COLS), amount: pickCol(headers, AMOUNT_COLS),
+      credit: pickCol(headers, CREDIT_COLS), debit: pickCol(headers, DEBIT_COLS), account: pickCol(headers, ACCOUNT_COLS),
+    };
+    const descCols = headers.map((h, i) => (DESC_COLS.includes(h) ? i : -1)).filter((i) => i >= 0);
+    if (col.date < 0) throw new Error("couldn't find a date column");
+    if (col.amount < 0 && col.credit < 0 && col.debit < 0) throw new Error("couldn't find an amount column");
+    const body = rows.slice(1);
+    const cell = (r, i) => (i >= 0 && i < r.length ? r[i].trim() : "");
+    const dayFirst = body.some((r) => { const m = cell(r, col.date).match(/^\s*(\d{1,2})[/.-](\d{1,2})[/.-](\d{4})/); return m && +m[1] > 12; });
+
+    const events = [], skipped = [];
+    body.forEach((r, k) => {
+      const n = k + 2;
+      const raw = r.map((c) => c.trim()).join(",");
+      const desc = descCols.map((i) => cell(r, i)).join(" ");
+      const d = " " + norm(desc) + " ";
+      let when;
+      try { when = parseDate(cell(r, col.date), dayFirst); } catch (_) { skipped.push({ line: n, reason: "no readable date", text: raw }); return; }
+      let account = col.account >= 0 ? accountFromText(cell(r, col.account)) : null;
+      account = account || accountFromText(desc) || defaultAccount || null;
+      if (!account) { skipped.push({ line: n, reason: "can't tell if this is a TFSA, RRSP or FHSA (pick a default account)", text: raw }); return; }
+      const amount = col.amount >= 0 ? centsOrNull(cell(r, col.amount)) : null;
+      const credit = col.credit >= 0 ? centsOrNull(cell(r, col.credit)) : null;
+      const debit = col.debit >= 0 ? centsOrNull(cell(r, col.debit)) : null;
+      let kind = null;
+      if (CONTRIB_WORDS.some((w) => d.includes(w))) kind = "contribution";
+      else if (WITHDRAW_WORDS.some((w) => d.includes(w))) kind = "withdrawal";
+      const hit = SKIP_WORDS.find(([w]) => new RegExp("\\b" + w).test(d));
+      const reason = hit ? hit[1] : null;
+      if (reason && kind == null) { skipped.push({ line: n, reason, text: raw }); return; }
+      if (kind == null && !descCols.length) {
+        if (credit) kind = "contribution";
+        else if (debit) kind = "withdrawal";
+        else if (amount) kind = amount > 0 ? "contribution" : "withdrawal";
+      }
+      if (kind == null) { skipped.push({ line: n, reason: "not a contribution or withdrawal", text: raw }); return; }
+      const v = [amount, credit, debit].find((x) => x);
+      const value = v ? Math.abs(v) : 0;
+      if (value <= 0) { skipped.push({ line: n, reason: "no amount", text: raw }); return; }
+      events.push({ date: when, account, kind, amount: value });
+    });
+    const name = (i) => (i >= 0 ? rows[0][i].trim() : null);
+    return { events, skipped, columns: { date: name(col.date), amount: name(col.amount), credit: name(col.credit),
+      debit: name(col.debit), account: name(col.account), description: descCols.map((i) => rows[0][i].trim()) } };
+  }
+
+  function toRoomcheckCsv(events) {
+    const sorted = events.map((e, i) => [e, i]).sort((a, b) => (a[0].date < b[0].date ? -1 : a[0].date > b[0].date ? 1 : a[1] - b[1])).map((x) => x[0]);
+    return ["date,account,type,amount"].concat(sorted.map((e) =>
+      `${e.date},${e.account},${e.kind},${Math.floor(e.amount / 100)}.${pad(e.amount % 100, 2)}`)).join("\n") + "\n";
+  }
+
+  const api = { track, trackAll, whatIf, importCsv, toRoomcheckCsv, toCents, parseCsv, tfsaLimit, rrspLimit, TFSA_LIMITS, RRSP_LIMITS, ACCOUNTS };
   if (typeof module !== "undefined" && module.exports) module.exports = api;
   else root.RoomCheck = api;
 })(typeof self !== "undefined" ? self : this);
